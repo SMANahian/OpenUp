@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react'
 import type { LoadedDoc } from '../doc'
 import { analysis, engineChoice, targetOf, useAnalysis } from '../engine/analysis'
+import { exportPgn, reducedFileName } from '../export'
+import { sendToPractice } from '../pages/actions'
 import type { Color } from '../pgn/types'
 import { loadPrefs, savePrefs } from '../prefs'
 import {
@@ -163,6 +165,13 @@ export function ReviewScreen({ doc, color, initial, onBack }: Props) {
       flush()
     }
   }, [])
+
+  /** Sends the reduced repertoire to Practice (for the same side). */
+  const practice = (text?: string) => {
+    const name = reducedFileName(doc.fileName)
+    const out = text ?? exportPgn(rep, { mode: 'chapters', comments: true, nags: true }, exportTitle(doc.fileName)).text
+    void sendToPractice(color, out, name)
+  }
 
   // ---- navigation -------------------------------------------------------------------
 
@@ -461,6 +470,7 @@ export function ReviewScreen({ doc, color, initial, onBack }: Props) {
               version={version}
               unreviewed={unreviewed}
               onDownload={() => setDownloadOpen(true)}
+              onPractice={() => practice()}
               onRestart={() => go(branches[0])}
               onNextUnreviewed={goNextUnreviewed}
               onJump={go}
@@ -523,6 +533,7 @@ export function ReviewScreen({ doc, color, initial, onBack }: Props) {
           rep={rep}
           fileName={doc.fileName}
           title={exportTitle(doc.fileName)}
+          onPractice={practice}
           onClose={() => setDownloadOpen(false)}
         />
       )}

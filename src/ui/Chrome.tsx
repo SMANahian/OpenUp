@@ -11,6 +11,14 @@ export function AppHeader({ page, children }: { page: Page; children?: ReactNode
         <Logo />
         <span>OpenUp</span>
       </a>
+      <nav className="tabs" aria-label="Tools">
+        <a href={routeHref({ page: 'reduce', color: null })} aria-current={page === 'reduce' ? 'page' : undefined}>
+          Reduce
+        </a>
+        <a href={routeHref({ page: 'practice', color: null })} aria-current={page === 'practice' ? 'page' : undefined}>
+          Practice
+        </a>
+      </nav>
       {children}
     </header>
   )

@@ -8,12 +8,14 @@ interface Props {
   fileName: string
   /** Event name of the game when chapters are merged. */
   title: string
+  /** Sends this exact text to Practice. */
+  onPractice(text: string): void
   onClose(): void
 }
 
 const PREVIEW_CHARS = 12000
 
-export function DownloadDialog({ rep, fileName, title, onClose }: Props) {
+export function DownloadDialog({ rep, fileName, title, onPractice, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const [mode, setMode] = useState<ExportOptions['mode']>('chapters')
   const [comments, setComments] = useState(true)
@@ -118,6 +120,9 @@ export function DownloadDialog({ rep, fileName, title, onClose }: Props) {
         <footer className="dialog-foot">
           <button className="btn ghost" onClick={copy}>
             {copied ? 'Copied ✓' : 'Copy to clipboard'}
+          </button>
+          <button className="btn" onClick={() => onPractice(result.text)} title="Practice this version of the repertoire">
+            Practice it
           </button>
           <button className="btn primary" onClick={download}>
             Download {outName}

@@ -1,0 +1,122 @@
+import { useEffect, useState } from 'react'
+import type { Color } from '../pgn/types'
+import { PracticeScreen } from '../practice/PracticeScreen'
+import { navigate } from '../router'
+import { SIDES } from '../storage/slots'
+import { AppHeader, Footer } from '../ui/Chrome'
+import { sideName } from '../ui/format'
+import { SlotCard } from '../ui/SlotCard'
+import { openPractice, removeSlot, useSlotInfos, useSlotUpload, type PracticeDoc } from './actions'
+import { LoadingScreen, StorageNote, useTitle } from './common'
+
+export function PracticePage({ color }: { color: Color | null }) {
+  return color ? <PracticeSlot key={color} color={color} /> : <PracticeHome />
+}
+
+function PracticeHome() {
+  useTitle('OpenUp · Practice your openings')
+  const { infos, refresh } = useSlotInfos('practice')
+  const reduced = useSlotInfos('reduce').infos
+  const { status, upload, fromReduce } = useSlotUpload('practice')
+  return (
+    <div className="start">
+      <AppHeader page="practice" />
+      <main className="start-main">
+        <section className="hero">
+          <h1>Practice your openings</h1>
+          <p>
+            Play your repertoire move by move against the book. OpenUp plays the opponent's replies, shows you new
+            moves first, and brings back what you are about to forget, line by line, as deep as you choose.
+          </p>
+        </section>
+        <StorageNote />
+        <div className="slots">
+          {SIDES.map((c) => {
+            const mine = reduced?.[c]
+            return (
+              <SlotCard
+                key={c}
+                tool="practice"
+                color={c}
+                info={infos?.[c]}
+                status={status[c]}
+                onUpload={(text, name) => void upload(c, text, name)}
+                onOpen={() => navigate({ page: 'practice', color: c })}
+                onRemove={async () => {
+                  if (await removeSlot('practice', c)) void refresh()
+                }}
+                extra={
+                  mine && (
+                    <div className="from-reduce">
+                      <button className="btn" onClick={() => void fromReduce(c)} disabled={status[c].busy}>
+                        Use my reduced {sideName(c)} repertoire
+                      </button>
+                      <span className="muted small">
+                        {mine.meta.fileName}, without the lines you switched off in Reduce
+                      </span>
+                    </div>
+                  )
+                }
+              />
+            )
+          })}
+        </div>
+        <section className="how">
+          <div>
+            <strong>Play, don't read.</strong>
+            <span>You make your moves on the board; the opponent's moves come from your file, line by line.</span>
+          </div>
+          <div>
+            <strong>As deep as you like.</strong>
+            <span>Practice up to move 6, 10 or the end of every line, and only the chapters you pick.</span>
+          </div>
+          <div>
+            <strong>Spaced repetition.</strong>
+            <span>Each move comes back just before you would forget it. Mistakes come back soon.</span>
+          </div>
+        </section>
+        <p className="saved-note muted">
+          Your practice files and progress are remembered in this browser, White and Black separately.
+        </p>
+      </main>
+      <Footer />
+    </div>
+  )
+}
+
+type State =
+  | { kind: 'loading'; progress: number | null }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; doc: PracticeDoc }
+
+function PracticeSlot({ color }: { color: Color }) {
+  useTitle(`OpenUp · Practice ${sideName(color)}`)
+  const [state, setState] = useState<State>({ kind: 'loading', progress: null })
+
+  useEffect(() => {
+    let alive = true
+    openPractice(color, (f) => alive && setState({ kind: 'loading', progress: f }))
+      .then((r) => {
+        if (!alive) return
+        if (!r) navigate({ page: 'practice', color: null }, { replace: true })
+        else if ('error' in r) setState({ kind: 'error', message: r.error })
+        else setState({ kind: 'ready', doc: r })
+      })
+      .catch((e: Error) => alive && setState({ kind: 'error', message: e.message }))
+    return () => {
+      alive = false
+    }
+  }, [color])
+
+  if (state.kind === 'ready') {
+    return <PracticeScreen color={color} doc={state.doc} onBack={() => navigate({ page: 'practice', color: null })} />
+  }
+  return (
+    <LoadingScreen
+      page="practice"
+      title={`Opening your ${sideName(color)} practice file`}
+      progress={state.kind === 'loading' ? state.progress : null}
+      error={state.kind === 'error' ? state.message : null}
+    />
+  )
+}

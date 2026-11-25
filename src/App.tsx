@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PracticePage } from './pages/PracticePage'
 import { ReducePage } from './pages/ReducePage'
 import { useRoute } from './router'
 import { initStorage } from './storage/slots'
@@ -20,7 +21,7 @@ export function App() {
   return (
     <>
       <PieceSprite />
-      {ready && <ReducePage color={route.color} />}
+      {ready && (route.page === 'practice' ? <PracticePage color={route.color} /> : <ReducePage color={route.color} />)}
       <DialogHost />
     </>
   )

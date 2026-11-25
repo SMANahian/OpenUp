@@ -1399,6 +1399,279 @@ kbd {
   stroke-width: 4;
 }
 
+/* ---- practice ------------------------------------------------------------------------ */
+
+.setup-head {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  padding-top: 0.75rem;
+}
+.setup-title {
+  flex: 1;
+  min-width: 12rem;
+  display: flex;
+  flex-direction: column;
+}
+.setup-title h1 {
+  font-size: clamp(1.5rem, 3vw, 1.9rem);
+  letter-spacing: -0.02em;
+}
+.setup-title .muted {
+  word-break: break-all;
+}
+.setup-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+.setup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.setup-card h2 {
+  font-size: 1.05rem;
+}
+.setup-card .btn.big {
+  align-self: flex-start;
+}
+.setup-card p {
+  margin: 0;
+}
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 1.1rem;
+}
+.count strong {
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.count.due strong {
+  color: var(--theirs);
+}
+.count.learned strong,
+.learned-text {
+  color: var(--accent);
+}
+.depth {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.depth input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.depth-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.chip.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+.chapters summary {
+  cursor: pointer;
+}
+.chapter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  max-height: 14rem;
+  overflow: auto;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 0.9rem;
+}
+.chapter-bulk {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 0.25rem;
+}
+.chapter-list label,
+.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  cursor: pointer;
+}
+.chapter-list input,
+.check input {
+  accent-color: var(--accent);
+}
+.reset-row {
+  text-align: center;
+  margin: 0;
+}
+
+.ll-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 32px;
+}
+.ll-item {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0 0.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  font-size: 0.87rem;
+}
+.ll-item:hover {
+  background: var(--surface-2);
+}
+.ll-dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  border: 2px solid var(--faint);
+}
+.ll-dot.learned {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.ll-dot.due {
+  background: var(--theirs);
+  border-color: var(--theirs);
+}
+.ll-no {
+  flex: none;
+  min-width: 2rem;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8rem;
+}
+.ll-chapter {
+  flex: none;
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+}
+.ll-status {
+  flex: none;
+  min-width: 4.2rem;
+  text-align: right;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+.ll-status.due {
+  color: var(--theirs);
+}
+.ll-status.learned {
+  color: var(--accent);
+}
+
+.round {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.round-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+}
+.badge.reason-new {
+  background: var(--mine-soft);
+  color: var(--mine);
+}
+.badge.reason-due {
+  background: var(--theirs-soft);
+  color: var(--theirs);
+}
+.status {
+  min-height: 3.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.status p {
+  margin: 0;
+}
+.status-prompt {
+  font-size: 1.1rem;
+}
+.status-prompt .badge {
+  margin-right: 0.35rem;
+  vertical-align: 0.15em;
+}
+.status-result {
+  font-weight: 600;
+}
+.status-result.right {
+  color: var(--accent);
+}
+.status-result.wrong {
+  color: var(--danger);
+}
+.status-result.other {
+  color: var(--mine);
+}
+.round-done h2 {
+  font-size: 1.3rem;
+  margin-bottom: 0.4rem;
+}
+.round-done p {
+  margin: 0 0 0.6rem;
+}
+.round-comments .context {
+  margin: 0;
+}
+.round-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.round-actions {
+  padding-top: 0.25rem;
+}
+.session {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.92rem;
+}
+.practice-moves .pm.mine {
+  font-weight: 650;
+}
+.practice-moves .pm.slipped {
+  color: var(--danger);
+  text-decoration: underline wavy;
+  text-underline-offset: 3px;
+}
+.practice-moves .pm.ask {
+  border: 1px dashed var(--faint);
+  color: var(--muted);
+}
+.caught-up h2 {
+  font-size: 1.3rem;
+}
+.caught-up p {
+  margin: 0;
+}
+
 /* ---- download dialog -------------------------------------------------------------- */
 
 .dialog {
@@ -1522,7 +1795,8 @@ kbd {
   .how {
     grid-template-columns: 1fr;
   }
-  .slots {
+  .slots,
+  .setup-grid {
     grid-template-columns: 1fr;
   }
   .topbar {
