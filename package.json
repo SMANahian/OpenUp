@@ -2,7 +2,7 @@
   "name": "openup",
   "private": true,
   "version": "0.1.0",
-  "description": "Trim an opening repertoire PGN by walking through every branch point.",
+  "description": "Reduce an opening repertoire PGN, then practice it with spaced repetition.",
   "type": "module",
   "scripts": {
     "predev": "node scripts/copy-engine.mjs",

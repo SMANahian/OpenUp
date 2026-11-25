@@ -1,9 +1,9 @@
-// The lines to practise: every way through the repertoire from its starting position.
+// The lines to practice: every way through the repertoire from its starting position.
 //
 // The walk goes by position, like the review: when a move order reaches a position that an
 // earlier line already goes through (a transposition), that line stops there and says which
 // line it joins, instead of repeating the whole continuation. Lines end on your own move:
-// an opponent's move that you have no answer to in the file is nothing to practise.
+// an opponent's move that you have no answer to in the file is nothing to practice.
 
 import type { Color } from '../pgn/types'
 import { moveChapters, type PNode, type Repertoire, type RNode } from '../repertoire'

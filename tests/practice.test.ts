@@ -60,7 +60,7 @@ describe('practice lines', () => {
     expect(lines(pgn)).toHaveLength(2)
   })
 
-  it('stops a transposing move order where it joins a line practised earlier', () => {
+  it('stops a transposing move order where it joins a line practiced earlier', () => {
     const ls = lines('1. d4 d5 2. c4 c6 3. Nc3 (3. Nf3 Nf6 4. e3 Bf5 5. Nc3) 3... Nf6 4. e3 Bf5 5. Nf3 e6 6. Nh4 *')
     expect(texts(ls)).toEqual(['1.d4 d5 2.c4 c6 3.Nc3 Nf6 4.e3 Bf5 5.Nf3 e6 6.Nh4', '1.d4 d5 2.c4 c6 3.Nf3 Nf6 4.e3 Bf5 5.Nc3'])
     expect(ls[1].joins).toBe(ls[0].moves[8].pos)
@@ -75,7 +75,7 @@ describe('practice lines', () => {
     expect(lines(pgn)).toHaveLength(2)
   })
 
-  it('has nothing to practise when the file only has opponent moves', () => {
+  it('has nothing to practice when the file only has opponent moves', () => {
     expect(lines('1. e4 *', { color: 'b' })).toEqual([])
   })
 })

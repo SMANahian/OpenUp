@@ -100,7 +100,7 @@ export interface Pick {
 }
 
 /**
- * The next line to practise: the most overdue line, else the first new line in book order.
+ * The next line to practice: the most overdue line, else the first new line in book order.
  * The line just played is only repeated when there is nothing else, so a line learned a
  * moment ago is tested again after one other line.
  */
@@ -128,7 +128,7 @@ export function nextLine(lines: PracticeLine[], progress: Progress, now: number,
   return fallback
 }
 
-/** When nothing is due or new: the weakest line, least recently practised, not one of the last few. */
+/** When nothing is due or new: the weakest line, least recently practiced, not one of the last few. */
 export function extraLine(lines: PracticeLine[], progress: Progress, recent: PracticeLine[]): Pick | null {
   let best: PracticeLine | null = null
   let bestInfo: LineInfo | null = null

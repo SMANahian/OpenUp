@@ -491,7 +491,7 @@ export function ReviewScreen({ doc, color, initial, onBack }: Props) {
           ) : (
             <div className="card empty">
               {filter === 'all' ? (
-                <p>This PGN has a single line with no choices in it, so there is nothing to trim.</p>
+                <p>This PGN has a single line with no choices in it, so there is nothing to reduce.</p>
               ) : (
                 <p>
                   No branch points where {filter === 'mine' ? 'you' : 'your opponent'} choose
