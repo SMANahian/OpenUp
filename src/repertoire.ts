@@ -1,0 +1,622 @@
+// The review model.
+//
+// Tree: every game ("chapter") of the PGN is merged into one move tree per starting
+// position. An RNode is a move; its `fen` is the position after it. Switches live on moves.
+//
+// Positions: the same position is often reached by different move orders (transpositions).
+// Every tree node points to a PNode shared by all nodes standing on that position, and the
+// position is what counts:
+//  - a decision at a position applies to every move order that reaches it;
+//  - a position that any kept line reaches keeps its continuation, wherever in the file
+//    that continuation was written (so dropping 3.Nc3 keeps the main-line positions that
+//    your 3.Nf3 lines transpose into).
+
+import { chapterTitles } from './pgn/headers'
+import type { Color, Game, MoveNode } from './pgn/types'
+
+export interface RNode {
+  /** Preorder index in the tree; stable for a given PGN text. */
+  id: number
+  san: string
+  from: string
+  to: string
+  /** Position after the move (root: starting position). */
+  fen: string
+  /** Side to move in this position. */
+  turn: Color
+  /** Side that played the move leading here, and its move number (root: 0). */
+  color: Color
+  moveNo: number
+  /** Half-moves from the root. */
+  ply: number
+  parent: RNode | null
+  children: RNode[]
+  /** The game nodes merged into this one. */
+  sources: MoveNode[]
+  /** Indices of the games that contain this node, ascending. */
+  chapters: number[]
+  enabled: boolean
+  /** The position this node stands on (shared with its transpositions). */
+  pos: PNode
+}
+
+export interface PNode {
+  /** Index in `Repertoire.positions` (book order of first appearance); stable for a given text. */
+  id: number
+  /** FEN without the move counters. */
+  key: string
+  fen: string
+  turn: Color
+  ply: number
+  /** Tree nodes standing on this position, in book order. */
+  occurrences: RNode[]
+  /** One tree node per different move from here (its first appearance in book order). */
+  moves: RNode[]
+  reviewed: boolean
+}
+
+export interface Stats {
+  /** Lines = end positions. */
+  lines: number
+  /** Positions after the starting point. */
+  moves: number
+  /** Branch points at or below the starting point. */
+  branches: number
+  /** Move number of the deepest line. */
+  lastMoveNo: number
+}
+
+export interface Repertoire {
+  games: Game[]
+  titles: string[]
+  roots: RNode[]
+  /** All tree nodes, indexed by id. */
+  nodes: RNode[]
+  /** All positions, indexed by id. */
+  positions: PNode[]
+  nodeOf: Map<MoveNode, RNode>
+  original: Stats & { chapters: number }
+  /** Bumped by `markChanged` whenever switches change; cached results depend on it. */
+  version: number
+}
+
+export type SideFilter = 'all' | 'mine' | 'theirs'
+
+/** Review order: every move-1 choice, then every move-2 choice… or one line at a time. */
+export type Order = 'depth' | 'line'
+
+function fenField(fen: string, i: number): string {
+  return fen.split(' ')[i] ?? ''
+}
+
+function makeNode(parent: RNode | null, src: MoveNode): RNode {
+  const turn = (fenField(src.fen, 1) || 'w') as Color
+  return {
+    id: -1,
+    san: src.san,
+    from: src.from,
+    to: src.to,
+    fen: src.fen,
+    turn,
+    color: parent ? parent.turn : turn === 'w' ? 'b' : 'w',
+    moveNo: parent ? Number(fenField(parent.fen, 5)) || 1 : 0,
+    ply: parent ? parent.ply + 1 : 0,
+    parent,
+    children: [],
+    sources: [],
+    chapters: [],
+    enabled: true,
+    pos: undefined as unknown as PNode, // set once positions are built
+  }
+}
+
+/** Positions are compared without the move counters. */
+function positionKey(fen: string): string {
+  return fen.split(' ').slice(0, 4).join(' ')
+}
+
+export function buildRepertoire(games: Game[]): Repertoire {
+  const roots: RNode[] = []
+  const rootByKey = new Map<string, RNode>()
+  const nodeOf = new Map<MoveNode, RNode>()
+
+  for (const g of games) {
+    const key = positionKey(g.startFen)
+    let root = rootByKey.get(key)
+    if (!root) {
+      root = makeNode(null, g.root)
+      rootByKey.set(key, root)
+      roots.push(root)
+    }
+    const stack: [MoveNode, RNode][] = [[g.root, root]]
+    while (stack.length) {
+      const [src, dst] = stack.pop()!
+      dst.sources.push(src)
+      nodeOf.set(src, dst)
+      if (dst.chapters[dst.chapters.length - 1] !== g.index) dst.chapters.push(g.index)
+      for (const child of src.children) {
+        let d = dst.children.find((c) => c.san === child.san)
+        if (!d) {
+          d = makeNode(dst, child)
+          dst.children.push(d)
+        }
+        stack.push([child, d])
+      }
+    }
+  }
+
+  const nodes: RNode[] = []
+  const stack = [...roots].reverse()
+  while (stack.length) {
+    const n = stack.pop()!
+    n.id = nodes.length
+    nodes.push(n)
+    for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i])
+  }
+
+  const positions: PNode[] = []
+  const byKey = new Map<string, PNode>()
+  for (const n of nodes) {
+    const key = positionKey(n.fen)
+    let p = byKey.get(key)
+    if (!p) {
+      p = { id: positions.length, key, fen: n.fen, turn: n.turn, ply: n.ply, occurrences: [], moves: [], reviewed: false }
+      byKey.set(key, p)
+      positions.push(p)
+    }
+    p.occurrences.push(n)
+    n.pos = p
+  }
+  for (const p of positions) {
+    const seen = new Set<string>()
+    for (const o of p.occurrences) {
+      for (const c of o.children) {
+        if (seen.has(c.san)) continue
+        seen.add(c.san)
+        p.moves.push(c)
+      }
+    }
+  }
+
+  const rep: Repertoire = {
+    games,
+    titles: chapterTitles(games),
+    roots,
+    nodes,
+    positions,
+    nodeOf,
+    original: { lines: 0, moves: 0, branches: 0, lastMoveNo: 0, chapters: games.length },
+    version: 0,
+  }
+  rep.original = { ...totals(rep), chapters: games.length }
+  return rep
+}
+
+// ---- switches ---------------------------------------------------------------------------
+
+export function markChanged(rep: Repertoire): void {
+  rep.version++
+}
+
+/** Every tree node that plays this move from this position, whatever the move order before. */
+export function sameMoves(move: RNode): RNode[] {
+  if (!move.parent) return [move]
+  const out: RNode[] = []
+  for (const o of move.parent.pos.occurrences) for (const c of o.children) if (c.san === move.san) out.push(c)
+  return out
+}
+
+/**
+ * Switches a move on or off at its position, for every move order that reaches it.
+ * Returns the previous switch of each tree node it changed (for undo).
+ */
+export function setMove(rep: Repertoire, move: RNode, on: boolean): { node: RNode; was: boolean }[] {
+  const changed = sameMoves(move)
+    .filter((n) => n.enabled !== on)
+    .map((n) => ({ node: n, was: n.enabled }))
+  for (const c of changed) c.node.enabled = on
+  if (changed.length) markChanged(rep)
+  return changed
+}
+
+/**
+ * Makes every move order of a position agree (for state saved before positions were shared):
+ * a move stays on if it is on anywhere, so nothing you kept is lost.
+ */
+export function syncPositions(rep: Repertoire): void {
+  for (const p of rep.positions) {
+    for (const m of p.moves) {
+      const all = sameMoves(m)
+      if (all.some((n) => n.enabled) && all.some((n) => !n.enabled)) for (const n of all) n.enabled = true
+    }
+  }
+  markChanged(rep)
+}
+
+// ---- what is reachable ------------------------------------------------------------------
+
+export interface Live {
+  /** Reachable positions in book order (depth first, main moves first). */
+  order: PNode[]
+  index: Map<PNode, number>
+  /** The move through which each position is first reached in book order (null at the start). */
+  via: Map<PNode, RNode | null>
+}
+
+const liveCache = new WeakMap<Repertoire, { version: number; live: Live }>()
+
+/** Positions reachable from the start through switched-on moves, across transpositions. */
+export function getLive(rep: Repertoire): Live {
+  const cached = liveCache.get(rep)
+  if (cached && cached.version === rep.version) return cached.live
+  const order: PNode[] = []
+  const index = new Map<PNode, number>()
+  const via = new Map<PNode, RNode | null>()
+  const stack: [PNode, RNode | null][] = []
+  for (let i = rep.roots.length - 1; i >= 0; i--) stack.push([rep.roots[i].pos, null])
+  while (stack.length) {
+    const [p, m] = stack.pop()!
+    if (index.has(p)) continue
+    index.set(p, order.length)
+    order.push(p)
+    via.set(p, m)
+    for (let i = p.moves.length - 1; i >= 0; i--) {
+      const mv = p.moves[i]
+      if (mv.enabled && !index.has(mv.pos)) stack.push([mv.pos, mv])
+    }
+  }
+  const live = { order, index, via }
+  liveCache.set(rep, { version: rep.version, live })
+  return live
+}
+
+export function isLive(rep: Repertoire, p: PNode): boolean {
+  return getLive(rep).index.has(p)
+}
+
+export function isBranch(p: PNode): boolean {
+  return p.moves.length > 1
+}
+
+/** True when every move on the node's own line (in its chapter tree) is switched on. */
+export function onLiveLine(n: RNode): boolean {
+  for (let x: RNode | null = n; x && x.parent; x = x.parent) if (!x.enabled) return false
+  return true
+}
+
+/** Moves from the root to `n` along its own line in the tree (root excluded). */
+export function pathTo(n: RNode): RNode[] {
+  const path: RNode[] = []
+  for (let x: RNode | null = n; x && x.parent; x = x.parent) path.push(x)
+  return path.reverse()
+}
+
+/** The move that brings you to this position in your repertoire (first route in book order). */
+export function arrival(rep: Repertoire, p: PNode): RNode | null {
+  const v = getLive(rep).via.get(p)
+  if (v !== undefined) return v
+  const first = p.occurrences[0]
+  return first.parent ? first : null
+}
+
+/** Moves from the start to the position along the route `arrival` follows. */
+export function routeTo(rep: Repertoire, p: PNode): RNode[] {
+  const { via } = getLive(rep)
+  if (!via.has(p)) return pathTo(p.occurrences[0])
+  const route: RNode[] = []
+  for (let m = via.get(p); m; m = via.get(m.parent!.pos)) route.push(m)
+  return route.reverse()
+}
+
+export function passesFilter(turn: Color, filter: SideFilter, color: Color): boolean {
+  if (filter === 'all') return true
+  return filter === 'mine' ? turn === color : turn !== color
+}
+
+/** Reachable branch points, in review order. */
+export function visibleBranches(rep: Repertoire, filter: SideFilter, color: Color, order: Order = 'line'): PNode[] {
+  const live = getLive(rep)
+  const out = live.order.filter((p) => p.moves.length > 1 && passesFilter(p.turn, filter, color))
+  if (order === 'depth') out.sort((a, b) => a.ply - b.ply || live.index.get(a)! - live.index.get(b)!)
+  return out
+}
+
+/** Where a reachable position sits in the review order (-1 when it is not reachable). */
+export function orderRank(rep: Repertoire, p: PNode, order: Order): number {
+  const i = getLive(rep).index.get(p)
+  if (i === undefined) return -1
+  return order === 'depth' ? p.ply * (rep.positions.length + 1) + i : i
+}
+
+// ---- statistics --------------------------------------------------------------------------
+
+function moveNoOf(p: PNode): number {
+  return p.occurrences[0].moveNo
+}
+
+/** Everything reachable from a position through switched-on moves (transpositions counted once). */
+function reach(start: PNode): Stats {
+  const seen = new Set<PNode>([start])
+  const stack = [start]
+  let lines = 0
+  let moves = 0
+  let branches = 0
+  let lastMoveNo = 0
+  while (stack.length) {
+    const p = stack.pop()!
+    if (p.moves.length > 1) branches++
+    let open = false
+    for (const m of p.moves) {
+      if (!m.enabled) continue
+      open = true
+      if (seen.has(m.pos)) continue
+      seen.add(m.pos)
+      stack.push(m.pos)
+      moves++
+    }
+    if (!open) {
+      lines++
+      lastMoveNo = Math.max(lastMoveNo, moveNoOf(p))
+    }
+  }
+  return { lines, moves, branches, lastMoveNo }
+}
+
+/** What playing this move keeps (its own switch is ignored). */
+export function subtreeStats(move: RNode): Stats {
+  return reach(move.pos)
+}
+
+export function totals(rep: Repertoire): Stats {
+  const live = getLive(rep)
+  let lines = 0
+  let branches = 0
+  let lastMoveNo = 0
+  for (const p of live.order) {
+    if (p.moves.length > 1) branches++
+    if (!p.moves.some((m) => m.enabled)) {
+      lines++
+      lastMoveNo = Math.max(lastMoveNo, moveNoOf(p))
+    }
+  }
+  return { lines, moves: live.order.length - rep.roots.length, branches, lastMoveNo }
+}
+
+/** Follows the first switched-on move from the position after `move`, up to `plies` moves. */
+export function mainContinuation(move: RNode, plies: number): { moves: RNode[]; more: boolean } {
+  const moves: RNode[] = []
+  const seen = new Set<PNode>([move.pos])
+  let p = move.pos
+  while (moves.length < plies) {
+    const next = p.moves.find((m) => m.enabled)
+    if (!next || seen.has(next.pos)) return { moves, more: false }
+    moves.push(next)
+    seen.add(next.pos)
+    p = next.pos
+  }
+  return { moves, more: p.moves.some((m) => m.enabled) }
+}
+
+/**
+ * Which games survive the export when chapters are kept separate.
+ *
+ * A game stays if at least one of its own lines is still complete. A game that lost all
+ * of its lines is dropped, unless it is the only game reaching a position where a line now
+ * ends. Games without moves always stay. Continuations that only survive through a
+ * transposition are written into a kept game by the exporter.
+ */
+export function chapterSurvival(rep: Repertoire): boolean[] {
+  const live = getLive(rep)
+  const ends = new Set<PNode>()
+  for (const p of live.order) if (!p.moves.some((m) => m.enabled)) ends.add(p)
+
+  const kept = rep.games.map(() => false)
+  const endsOf: PNode[][] = rep.games.map(() => [])
+  const covered = new Set<PNode>()
+
+  rep.games.forEach((g, i) => {
+    if (!g.root.children.length) {
+      kept[i] = true
+      return
+    }
+    let ownLineAlive = false
+    const s: MoveNode[] = [g.root]
+    while (s.length) {
+      const m = s.pop()!
+      const r = rep.nodeOf.get(m)!
+      if (ends.has(r.pos)) endsOf[i].push(r.pos)
+      if (!m.children.length) ownLineAlive = true
+      for (const c of m.children) if (rep.nodeOf.get(c)!.enabled) s.push(c)
+    }
+    if (ownLineAlive) {
+      kept[i] = true
+      for (const e of endsOf[i]) covered.add(e)
+    }
+  })
+
+  rep.games.forEach((_, i) => {
+    if (kept[i]) return
+    if (endsOf[i].some((e) => !covered.has(e))) {
+      kept[i] = true
+      for (const e of endsOf[i]) covered.add(e)
+    }
+  })
+  return kept
+}
+
+// ---- comments and annotations ------------------------------------------------------------
+
+function displayComments(nodes: RNode[], which: 'before' | 'after' | 'both'): string[] {
+  const out: string[] = []
+  for (const n of nodes) {
+    for (const s of n.sources) {
+      const list =
+        which === 'before' ? s.commentsBefore : which === 'after' ? s.commentsAfter : [...s.commentsBefore, ...s.commentsAfter]
+      for (const c of list) {
+        const text = c.replace(/\[%[^\]]*\]/g, '').replace(/\s+/g, ' ').trim()
+        if (text && !out.includes(text)) out.push(text)
+      }
+    }
+  }
+  return out
+}
+
+/** Comments about a position: those after every move that reaches it (and game intros at the start). */
+export function positionComments(p: PNode): string[] {
+  return displayComments(p.occurrences, 'after')
+}
+
+/** Comments on a move, from every move order that plays it. */
+export function moveComments(m: RNode): string[] {
+  return displayComments(sameMoves(m), 'both')
+}
+
+export function moveNags(m: RNode): number[] {
+  const out: number[] = []
+  for (const n of sameMoves(m)) for (const s of n.sources) for (const g of s.nags) if (!out.includes(g)) out.push(g)
+  return out
+}
+
+export function moveChapters(m: RNode): number[] {
+  const set = new Set<number>()
+  for (const n of sameMoves(m)) for (const c of n.chapters) set.add(c)
+  return [...set].sort((a, b) => a - b)
+}
+
+/** UCI notation of the move that led to `n` (null for a null move or the root). */
+export function uciOf(n: RNode): string | null {
+  if (!n.from) return null
+  const promotion = /=([QRBN])/.exec(n.san)?.[1]?.toLowerCase() ?? ''
+  return n.from + n.to + promotion
+}
+
+// ---- similar positions ------------------------------------------------------------------
+
+/** The board as 64 characters (a8…h1), one piece letter or '.' per square. */
+export function boardKey(fen: string): string {
+  let out = ''
+  for (const ch of fen.split(' ')[0]) {
+    if (ch === '/') continue
+    out += ch >= '1' && ch <= '8' ? '.'.repeat(Number(ch)) : ch
+  }
+  return out
+}
+
+const boards = new WeakMap<PNode, string>()
+function boardOf(p: PNode): string {
+  let b = boards.get(p)
+  if (b === undefined) {
+    b = boardKey(p.fen)
+    boards.set(p, b)
+  }
+  return b
+}
+
+/** Number of squares holding something different; stops counting past `max`. */
+export function squareDistance(a: string, b: string, max = 64): number {
+  let d = 0
+  for (let i = 0; i < 64; i++) if (a.charCodeAt(i) !== b.charCodeAt(i) && ++d > max) return d
+  return d
+}
+
+/** A settled choice: a reachable position where it is your move and exactly one move is kept. */
+export interface Decision {
+  pos: PNode
+  move: RNode
+}
+
+export function decisions(rep: Repertoire, color: Color): Decision[] {
+  const out: Decision[] = []
+  for (const p of getLive(rep).order) {
+    if (p.turn !== color) continue
+    const kept = p.moves.filter((m) => m.enabled)
+    if (kept.length === 1) out.push({ pos: p, move: kept[0] })
+  }
+  return out
+}
+
+export interface SimilarDecision extends Decision {
+  /** Squares that differ from the position being compared. */
+  distance: number
+}
+
+/** Up to 4 squares different still "looks like the same position". */
+export const SIMILAR_SQUARES = 4
+
+/**
+ * The position, every position on any way to it (all move orders) and the positions
+ * after it: its own line.
+ */
+function ownLine(pos: PNode): Set<PNode> {
+  const out = new Set<PNode>([pos])
+  const back = [pos]
+  while (back.length) {
+    const q = back.pop()!
+    for (const o of q.occurrences) {
+      const before = o.parent?.pos
+      if (before && !out.has(before)) {
+        out.add(before)
+        back.push(before)
+      }
+    }
+  }
+  const stack = [pos]
+  while (stack.length) {
+    const p = stack.pop()!
+    for (const m of p.moves) {
+      if (!m.enabled || out.has(m.pos)) continue
+      out.add(m.pos)
+      stack.push(m.pos)
+    }
+  }
+  return out
+}
+
+/**
+ * Settled choices in other lines whose positions look like `pos`, closest first. Positions
+ * earlier or later in the same line are left out: two moves apart always "look similar".
+ */
+export function similarDecisions(pos: PNode, all: Decision[], maxDistance = SIMILAR_SQUARES): SimilarDecision[] {
+  const me = boardOf(pos)
+  const line = ownLine(pos)
+  const out: SimilarDecision[] = []
+  for (const d of all) {
+    if (line.has(d.pos) || d.pos.turn !== pos.turn) continue
+    const distance = squareDistance(me, boardOf(d.pos), maxDistance)
+    if (distance <= maxDistance) out.push({ ...d, distance })
+  }
+  return out.sort(
+    (a, b) => a.distance - b.distance || Math.abs(a.pos.ply - pos.ply) - Math.abs(b.pos.ply - pos.ply) || a.pos.id - b.pos.id,
+  )
+}
+
+export interface Conflict {
+  a: Decision
+  b: Decision
+  distance: number
+}
+
+/**
+ * Pairs of near-identical positions (at most `maxDistance` squares apart) where you play
+ * different moves although the file offers the same move in at least one of them.
+ * Returns null when there are too many positions to compare quickly.
+ */
+export function conflicts(rep: Repertoire, color: Color, maxDistance = 2, limit = 5000): Conflict[] | null {
+  const all = decisions(rep, color)
+  if (all.length > limit) return null
+  const out: Conflict[] = []
+  for (let i = 0; i < all.length; i++) {
+    const a = all[i]
+    const ua = uciOf(a.move)
+    for (let j = i + 1; j < all.length; j++) {
+      const b = all[j]
+      const ub = uciOf(b.move)
+      if (ua === ub) continue
+      const distance = squareDistance(boardOf(a.pos), boardOf(b.pos), maxDistance)
+      if (distance > maxDistance) continue
+      const offered = b.pos.moves.some((c) => uciOf(c) === ua) || a.pos.moves.some((c) => uciOf(c) === ub)
+      if (offered) out.push({ a, b, distance })
+    }
+  }
+  return out.sort((x, y) => x.distance - y.distance || x.a.pos.ply - y.a.pos.ply)
+}
