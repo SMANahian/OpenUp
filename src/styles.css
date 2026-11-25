@@ -1330,6 +1330,75 @@ kbd {
   stroke-dasharray: 3 22;
 }
 
+/* ---- playing on the board ------------------------------------------------------------ */
+
+.board.movable {
+  cursor: pointer;
+  touch-action: none;
+}
+.board.dragging {
+  cursor: grabbing;
+}
+.board .piece.sliding {
+  animation: piece-slide 0.18s ease-out;
+}
+@keyframes piece-slide {
+  from {
+    transform: translate(var(--dx), var(--dy));
+  }
+}
+.board .piece.lifted {
+  pointer-events: none;
+  filter: drop-shadow(0 6px 6px rgb(0 0 0 / 0.35));
+}
+.board .selected {
+  fill: rgb(20 85 30 / 0.5);
+}
+.board .drag-over {
+  fill: rgb(20 85 30 / 0.3);
+}
+.board .target {
+  fill: rgb(20 85 30 / 0.5);
+  pointer-events: none;
+}
+.board .target.capture {
+  fill: none;
+  stroke: rgb(20 85 30 / 0.55);
+  stroke-width: 9;
+}
+.board .mark-hint {
+  fill: rgb(47 111 214 / 0.45);
+}
+.board .mark-wrong {
+  fill: rgb(200 50 40 / 0.6);
+}
+.board .mark-other {
+  fill: rgb(47 111 214 / 0.4);
+}
+.board .mark-right {
+  fill: rgb(21 120 27 / 0.45);
+}
+.arrow-hint {
+  color: var(--arrow-keep);
+  opacity: 0.85;
+}
+.promotion-shade {
+  fill: rgb(0 0 0 / 0.4);
+}
+.promotion-choice {
+  cursor: pointer;
+}
+.promotion-choice circle {
+  fill: #f4f1ea;
+  stroke: #8a8577;
+  stroke-width: 2;
+}
+.promotion-choice:hover circle {
+  fill: #fff;
+  stroke: var(--arrow-keep);
+  stroke-width: 4;
+}
+
 /* ---- download dialog -------------------------------------------------------------- */
 
 .dialog {
