@@ -1,0 +1,405 @@
+import { useMemo, useState, type ReactNode } from 'react'
+import type { Color } from '../pgn/types'
+import {
+  arrival,
+  decisions,
+  mainContinuation,
+  moveChapters,
+  moveComments,
+  moveNags,
+  positionComments,
+  routeTo,
+  similarDecisions,
+  subtreeStats,
+  type PNode,
+  type Repertoire,
+  type RNode,
+  type SimilarDecision,
+} from '../repertoire'
+import { DEPTHS, engineChoice, targetOf, uciOf, useAnalysis, type MoveEval } from '../engine/analysis'
+import { formatScore, grade, moverValue, QUALITY_LABEL, type Quality } from '../engine/score'
+import { moveText, plural, shortLineText, sideName, splitNags } from './format'
+
+interface Props {
+  rep: Repertoire
+  /** The branch point: a position, wherever and however often it occurs in the file. */
+  node: PNode
+  color: Color
+  /** Changes whenever the tree is edited. */
+  version: number
+  hoverChild: number | null
+  onHoverChild(id: number | null): void
+  onPreview(n: RNode | null): void
+  onToggle(c: RNode): void
+  onOnly(c: RNode): void
+  onAll(on: boolean): void
+}
+
+export function BranchPanel({ rep, node, color, version, hoverChild, onHoverChild, onPreview, onToggle, onOnly, onAll }: Props) {
+  const mine = node.turn === color
+  const multiChapter = rep.games.length > 1
+
+  const rows = useMemo(
+    () =>
+      node.moves.map((c) => ({
+        c,
+        stats: subtreeStats(c),
+        cont: mainContinuation(c, 6),
+        comments: moveComments(c),
+        nags: splitNags(moveNags(c)),
+      })),
+    // Switches are edited in place, so `version` (not the node) says when stats are stale.
+    [node, version],
+  )
+  const context = useMemo(() => positionComments(node), [node])
+  const kept = node.moves.filter((c) => c.enabled).length
+  const came = arrival(rep, node)
+
+  // Your settled choices in positions that look like this one (only at your own moves).
+  const similar = useMemo(
+    () => (mine ? similarDecisions(node, decisions(rep, color)) : []),
+    // `version` changes whenever a move is switched on or off.
+    [rep, node, color, mine, version],
+  )
+  const similarFor = (c: RNode) => {
+    const uci = uciOf(c)
+    return uci ? similar.filter((d) => uciOf(d.move) === uci) : []
+  }
+
+  // Stockfish: a score per candidate (White's point of view), graded against the best one.
+  const engine = useAnalysis()
+  const target = useMemo(() => targetOf(node), [node])
+  const result = engine.enabled ? engine.get(target) : undefined
+  const evals = node.moves.map((c): MoveEval | undefined => {
+    const uci = uciOf(c)
+    return uci ? result?.moves.get(uci) : undefined
+  })
+  const scored = evals.filter((e): e is MoveEval => !!e)
+  const depthNow = scored.length < target.moves.length ? 0 : Math.min(...scored.map((e) => e.depth))
+  const choice = engine.enabled ? engineChoice(node) : null
+  // Grade only once both searches are finished, against the best move in the position
+  // (Stockfish's own choice when the file doesn't have it), so labels don't flicker.
+  const settled = !!result?.movesDone && !!result.bestDone && scored.length === target.moves.length
+  const top = Math.max(
+    ...scored.map((e) => moverValue(e.score, node.turn)),
+    choice ? moverValue(choice.score, node.turn) : -Infinity,
+  )
+  const quality = (e: MoveEval | undefined): Quality | undefined =>
+    e && settled ? grade(top - moverValue(e.score, node.turn)) : undefined
+
+  return (
+    <div className="card branch">
+      <div className={`turn ${mine ? 'mine' : 'theirs'}`}>
+        <span className="turn-pill">{mine ? 'Your move' : "Opponent's move"}</span>
+        <span className="turn-side">
+          {sideName(node.turn)} to play {came ? `after ${moveText(came)}` : 'from the starting position'}
+        </span>
+      </div>
+      <p className="turn-help">
+        {mine
+          ? 'Choose the move you want in your repertoire. One move per position is the easiest to learn; “Only this” keeps just that one.'
+          : 'Keep the replies you want to be ready for and switch off the ones you would rather not study.'}
+      </p>
+      {context.map((text, i) => (
+        <Context key={`${node.id}:${i}`} text={text} />
+      ))}
+
+      {similar.length > 0 && (
+        <SimilarBox key={node.id} rep={rep} node={node} similar={similar} onPreview={onPreview} onUse={onOnly} />
+      )}
+
+      {target.moves.length > 0 && <EngineBar depthNow={depthNow} done={!!result?.movesDone} />}
+
+      <ol className="cands">
+        {rows.map(({ c, stats, cont, comments, nags }, i) => (
+          <li
+            key={c.id}
+            className={`cand${c.enabled ? '' : ' off'}${hoverChild === c.id ? ' focused' : ''}`}
+            onMouseEnter={() => onHoverChild(c.id)}
+            onMouseLeave={() => onHoverChild(null)}
+          >
+            <button
+              className="cand-toggle"
+              role="switch"
+              aria-checked={c.enabled}
+              onClick={() => onToggle(c)}
+              onFocus={() => onHoverChild(c.id)}
+              onBlur={() => onHoverChild(null)}
+              title={`${c.enabled ? 'Switch off' : 'Switch on'} ${moveText(c)}${i < 9 ? ` (${i + 1})` : ''}`}
+            >
+              <span className="switch" aria-hidden="true">
+                <span />
+              </span>
+              <span className="cand-move">
+                {moveText(c)}
+                {nags.quality && <span className="nag">{nags.quality}</span>}
+              </span>
+              {nags.other && <span className="nag-other">{nags.other}</span>}
+              {similarFor(c).length > 0 && (
+                <span
+                  className="sim-pill"
+                  title={`You play this in ${plural(similarFor(c).length, 'similar position')}`}
+                >
+                  ≈ Matches similar
+                </span>
+              )}
+            </button>
+            <div className="cand-side">
+              {engine.enabled && engine.status !== 'failed' && uciOf(c) && (
+                <EvalChip ev={evals[i]} quality={quality(evals[i])} live={!result?.movesDone} />
+              )}
+              {i === 0 && node.moves.length > 1 && <span className="badge">Main line</span>}
+              <button
+                className="btn tiny"
+                onClick={() => onOnly(c)}
+                disabled={c.enabled && kept === 1}
+                title={`Keep only ${moveText(c)}${i < 9 ? ` (Shift+${i + 1})` : ''}`}
+              >
+                Only this
+              </button>
+              {i < 9 && <kbd aria-hidden="true">{i + 1}</kbd>}
+            </div>
+            <div className="cand-body">
+              <div className="cand-stats">
+                {plural(stats.lines, 'line')}
+                {stats.branches > 0 && <> · {plural(stats.branches, 'branch point')}</>}
+                {stats.lastMoveNo > 0 && <> · to move {stats.lastMoveNo}</>}
+              </div>
+              {cont.moves.length > 0 && (
+                <div className="cand-cont" aria-label="Main continuation">
+                  {cont.moves.map((m, j) => (
+                    <span
+                      key={m.id}
+                      className="mv"
+                      onMouseEnter={() => onPreview(m)}
+                      onMouseLeave={() => onPreview(null)}
+                    >
+                      {moveText(m, j === 0)}
+                    </span>
+                  ))}
+                  {cont.more && <span className="muted">…</span>}
+                </div>
+              )}
+              {comments.length > 0 && (
+                <p className="cand-comment" title={comments.join(' ')}>
+                  {comments.join(' ')}
+                </p>
+              )}
+              {multiChapter && <ChapterList rep={rep} node={c} />}
+            </div>
+          </li>
+        ))}
+      </ol>
+
+      {choice && (
+        <p className="engine-note">
+          <span className="engine-dot" aria-hidden="true" />
+          <span>
+            Stockfish prefers <strong>{nextMoveText(node, choice.san)}</strong> ({formatScore(choice.score)}), which isn't
+            in your file{mine ? '.' : '. You may want to prepare for it.'}
+          </span>
+        </p>
+      )}
+
+      {kept === 0 && (
+        <p className="warn">
+          Every move here is off, so {came ? `the line will end at ${moveText(came)}` : 'nothing will be left'}.
+        </p>
+      )}
+
+      <div className="bulk">
+        <button className="btn small" onClick={() => onAll(true)} disabled={kept === node.moves.length}>
+          Keep all
+        </button>
+        <button
+          className="btn small"
+          onClick={() => onOnly(node.moves[0])}
+          disabled={kept === 1 && node.moves[0].enabled}
+        >
+          Keep main line only
+        </button>
+        <button className="btn small ghost" onClick={() => onAll(false)} disabled={kept === 0}>
+          Remove all
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function ChapterList({ rep, node }: { rep: Repertoire; node: RNode }) {
+  const names = moveChapters(node).map((i) => rep.titles[i])
+  if (names.length === rep.games.length) return <div className="cand-chapters">In every chapter</div>
+  if (names.length <= 2) return <div className="cand-chapters">In: {names.join(' · ')}</div>
+  return (
+    <div className="cand-chapters" title={names.join('\n')}>
+      In {names.length} chapters: {names.slice(0, 2).join(' · ')} …
+    </div>
+  )
+}
+
+/** The comment on the move that led to this position; long ones are folded. */
+function Context({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  const long = text.length > 280
+  return (
+    <blockquote className="context">
+      {long && !open ? `${text.slice(0, 260).trimEnd()}… ` : `${text} `}
+      {long && (
+        <button className="link" onClick={() => setOpen((v) => !v)}>
+          {open ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </blockquote>
+  )
+}
+
+/** "6.Be2" / "6…Nc6" for a move played from this branch position. */
+function nextMoveText(node: PNode, san: string): string {
+  const n = Number(node.fen.split(' ')[5]) || 1
+  return node.turn === 'w' ? `${n}.${san}` : `${n}…${san}`
+}
+
+function EvalChip({ ev, quality, live }: { ev: MoveEval | undefined; quality: Quality | undefined; live: boolean }) {
+  if (!ev) {
+    return (
+      <span className="eval pending" title="Waiting for Stockfish">
+        …
+      </span>
+    )
+  }
+  const verdict = quality ? `${QUALITY_LABEL[quality]}. ` : ''
+  return (
+    <span
+      className={`eval${quality ? ` q-${quality}` : ''}${live ? ' live' : ''}`}
+      title={`${verdict}Stockfish, depth ${ev.depth}, from White's point of view.`}
+    >
+      {formatScore(ev.score)}
+    </span>
+  )
+}
+
+function EngineBar({ depthNow, done }: { depthNow: number; done: boolean }) {
+  const engine = useAnalysis()
+  let status: ReactNode = 'Off. Switch on to see a score for each move.'
+  if (engine.enabled) {
+    status = null
+    if (engine.status === 'loading') status = 'Loading the engine…'
+    else if (engine.status === 'failed')
+      status = (
+        <>
+          Couldn't start the engine.{' '}
+          <button className="link" onClick={() => engine.retry()}>
+            Try again
+          </button>
+        </>
+      )
+    else if (engine.status === 'ready')
+      status = done ? (
+        <>Depth {engine.depth} · scores from White's side</>
+      ) : (
+        <>
+          <span className="pulse" aria-hidden="true" />
+          Analysing · depth {depthNow}/{engine.depth}
+        </>
+      )
+  }
+  return (
+    <div className="engine-bar">
+      <button
+        className="engine-toggle"
+        role="switch"
+        aria-checked={engine.enabled}
+        onClick={() => engine.setEnabled(!engine.enabled)}
+        title="Show Stockfish's score for each move"
+      >
+        <span className="switch" aria-hidden="true">
+          <span />
+        </span>
+        Stockfish
+      </button>
+      <span className="engine-status" aria-live="polite">
+        {status}
+      </span>
+      {engine.enabled && engine.status !== 'failed' && (
+        <label className="engine-depth">
+          Depth
+          <select value={engine.depth} onChange={(e) => engine.setDepth(Number(e.target.value))}>
+            {DEPTHS.map((d) => (
+              <option key={d} value={d}>
+                {d}
+                {d === DEPTHS[0] ? ' (fast)' : d === DEPTHS[DEPTHS.length - 1] ? ' (deep)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  )
+}
+
+/** How many similar positions are listed before "Show all". */
+const SIMILAR_SHOWN = 3
+
+/** Reminder of what you play in positions that look like this one. */
+function SimilarBox({
+  rep,
+  node,
+  similar,
+  onPreview,
+  onUse,
+}: {
+  rep: Repertoire
+  node: PNode
+  similar: SimilarDecision[]
+  onPreview(n: RNode | null): void
+  onUse(c: RNode): void
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const shown = showAll ? similar : similar.slice(0, SIMILAR_SHOWN)
+  const kept = node.moves.filter((c) => c.enabled)
+  return (
+    <div className="similar">
+      <div className="similar-head">In positions like this you play</div>
+      <ul className={showAll ? 'expanded' : undefined}>
+        {shown.map((d) => {
+          const uci = uciOf(d.move)
+          const here = node.moves.find((c) => uciOf(c) === uci)
+          const same = !!here && kept.length === 1 && kept[0] === here
+          const off = !!here && !here.enabled
+          return (
+            <li
+              key={d.pos.id}
+              className={off ? 'off' : same ? 'same' : ''}
+              onMouseEnter={() => onPreview(arrival(rep, d.pos))}
+              onMouseLeave={() => onPreview(null)}
+            >
+              <strong className="similar-move">{moveText(d.move)}</strong>
+              <span className="similar-where">
+                <span className="similar-dist">
+                  {d.distance === 0 ? 'Same position' : `${plural(d.distance, 'square')} different`}
+                </span>{' '}
+                · {shortLineText(routeTo(rep, d.pos), 7)}
+              </span>
+              {!here ? (
+                <span className="similar-tag">Not offered here</span>
+              ) : same ? (
+                <span className="similar-tag ok">✓ Same here</span>
+              ) : (
+                <button className="btn tiny" onClick={() => onUse(here)}>
+                  {off ? 'Use it here' : 'Keep only this here'}
+                </button>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {similar.length > SIMILAR_SHOWN && (
+        <button className="link similar-more" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
+          {showAll
+            ? 'Show fewer'
+            : `Show all ${similar.length} similar positions (${similar.length - SIMILAR_SHOWN} more)`}
+        </button>
+      )}
+    </div>
+  )
+}

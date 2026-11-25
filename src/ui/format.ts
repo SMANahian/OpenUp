@@ -1,0 +1,45 @@
+import { isMoveQualityNag, nagGlyph } from '../pgn/nags'
+import type { Color } from '../pgn/types'
+import type { RNode } from '../repertoire'
+
+export const sideName = (c: Color): string => (c === 'w' ? 'White' : 'Black')
+
+/** "6.Be3", "6…e5", or just "e5" when the number is not needed. */
+export function moveText(n: RNode, withNumber = true): string {
+  if (!n.parent) return 'Start'
+  if (n.color === 'w') return `${n.moveNo}.${n.san}`
+  return withNumber ? `${n.moveNo}…${n.san}` : n.san
+}
+
+/** "1.e4 c5 2.Nf3" — numbers on White's moves and on the first move. */
+export function lineText(moves: RNode[]): string {
+  return moves.map((m, i) => moveText(m, i === 0)).join(' ')
+}
+
+/** Shortens long lines to "1.e4 c5 … 5.Nc3 a6 6.Be3". */
+export function shortLineText(moves: RNode[], max = 7): string {
+  if (moves.length <= max) return lineText(moves)
+  return `${lineText(moves.slice(0, 2))} … ${lineText(moves.slice(-(max - 3)))}`
+}
+
+/** Move-quality glyphs that follow the SAN ("!?"), and the rest ("±"). */
+export function splitNags(nags: number[]): { quality: string; other: string } {
+  return {
+    quality: nags.filter(isMoveQualityNag).map(nagGlyph).join(''),
+    other: nags.filter((n) => !isMoveQualityNag(n)).map(nagGlyph).join(' '),
+  }
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`
+}
+
+export function timeAgo(ms: number): string {
+  const s = Math.round((ms - Date.now()) / 1000)
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+  const abs = Math.abs(s)
+  if (abs < 60) return rtf.format(s, 'second')
+  if (abs < 3600) return rtf.format(Math.round(s / 60), 'minute')
+  if (abs < 86400) return rtf.format(Math.round(s / 3600), 'hour')
+  return rtf.format(Math.round(s / 86400), 'day')
+}

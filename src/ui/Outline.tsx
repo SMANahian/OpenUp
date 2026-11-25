@@ -1,0 +1,145 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Color } from '../pgn/types'
+import { arrival, routeTo, type Order, type PNode, type Repertoire, type RNode } from '../repertoire'
+import { lineText, shortLineText, sideName } from './format'
+
+interface Props {
+  rep: Repertoire
+  branches: PNode[]
+  current: PNode | null
+  color: Color
+  order: Order
+  onJump(p: PNode): void
+}
+
+type Row =
+  | { kind: 'head'; key: string; label: string }
+  | { kind: 'item'; key: number; node: PNode; indent: number; above: PNode | null }
+
+/** The position a position is reached from, along the route the review follows. */
+function cameFrom(rep: Repertoire, p: PNode): PNode | null {
+  return arrival(rep, p)?.parent?.pos ?? null
+}
+
+/** Row height in px; must match `.ol-row` in the stylesheet. Rows are virtualised. */
+const ROW = 30
+const OVERSCAN = 8
+
+/**
+ * Line order: a tree, each branch point indented under the one above it.
+ * Depth order: grouped by move ("Move 3 · White to play"), each with its full line.
+ */
+function buildRows(rep: Repertoire, branches: PNode[], order: Order): Row[] {
+  const rows: Row[] = []
+  if (order === 'depth') {
+    let ply = -1
+    for (const node of branches) {
+      if (node.ply !== ply) {
+        ply = node.ply
+        const moveNo = Number(node.fen.split(' ')[5]) || 1
+        rows.push({ kind: 'head', key: `h${ply}`, label: `Move ${moveNo} · ${sideName(node.turn)} to play` })
+      }
+      rows.push({ kind: 'item', key: node.id, node, indent: 0, above: null })
+    }
+    return rows
+  }
+  const shown = new Set(branches)
+  const depth = new Map<PNode, number>()
+  for (const node of branches) {
+    let above = cameFrom(rep, node)
+    while (above && !shown.has(above)) above = cameFrom(rep, above)
+    const d = above ? (depth.get(above) ?? 0) + 1 : 0
+    depth.set(node, d)
+    rows.push({ kind: 'item', key: node.id, node, indent: d, above })
+  }
+  return rows
+}
+
+/** The moves since the branch point above, or the whole line (computed only for rows on screen). */
+function label(rep: Repertoire, node: PNode, above: PNode | null): string {
+  const moves: RNode[] = []
+  for (let p: PNode | null = node; p && p !== above; ) {
+    const m = arrival(rep, p)
+    if (!m) break
+    moves.push(m)
+    p = m.parent!.pos
+  }
+  moves.reverse()
+  return moves.length ? shortLineText(moves, above ? 6 : 8) : 'Starting position'
+}
+
+export function Outline({ rep, branches, current, color, order, onJump }: Props) {
+  const [open, setOpen] = useState(true)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewHeight, setViewHeight] = useState(320)
+  const rows = useMemo(() => buildRows(rep, branches, order), [rep, branches, order])
+  const box = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (box.current) setViewHeight(box.current.clientHeight)
+  }, [open, rows.length])
+
+  // Keep the current branch point visible inside the list (without scrolling the page).
+  useEffect(() => {
+    const el = box.current
+    if (!el || !current) return
+    const i = rows.findIndex((r) => r.kind === 'item' && r.node === current)
+    if (i < 0) return
+    const top = i * ROW
+    if (top < el.scrollTop + ROW) el.scrollTop = Math.max(0, top - 2 * ROW)
+    else if (top + ROW > el.scrollTop + el.clientHeight) el.scrollTop = top + 2 * ROW - el.clientHeight
+  }, [current, rows, open])
+
+  if (!branches.length) return null
+
+  const first = Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN)
+  const last = Math.min(rows.length, Math.ceil((scrollTop + viewHeight) / ROW) + OVERSCAN)
+
+  return (
+    <section className="card outline">
+      <button className="outline-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <span>
+          All branch points <span className="muted">({branches.length.toLocaleString()})</span>
+        </span>
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <div className="ol-scroll" ref={box} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}>
+          <ol style={{ height: rows.length * ROW }}>
+            {rows.slice(first, last).map((row, k) => {
+              const top = (first + k) * ROW
+              if (row.kind === 'head') {
+                return (
+                  <li key={row.key} className="ol-row ol-group" style={{ top }}>
+                    {row.label}
+                  </li>
+                )
+              }
+              const { node } = row
+              const kept = node.moves.filter((c) => c.enabled).length
+              const mine = node.turn === color
+              return (
+                <li key={row.key} className="ol-row" style={{ top }}>
+                  <button
+                    className={`ol-item${node === current ? ' current' : ''}${kept === 0 ? ' empty' : ''}`}
+                    style={{ paddingLeft: `${0.5 + Math.min(row.indent, 8) * 0.85}rem` }}
+                    onClick={() => onJump(node)}
+                    aria-current={node === current ? 'step' : undefined}
+                    title={arrival(rep, node) ? lineText(routeTo(rep, node)) : 'Starting position'}
+                  >
+                    <span className={`dot${node.reviewed ? ' done' : ''}`} aria-label={node.reviewed ? 'reviewed' : 'not reviewed'} />
+                    <span className="ol-label">{label(rep, node, row.above)}</span>
+                    <span className={`ol-side ${mine ? 'mine' : 'theirs'}`}>{mine ? 'You' : 'Opp'}</span>
+                    <span className="ol-count" title={`${kept} of ${node.moves.length} moves kept`}>
+                      {kept}/{node.moves.length}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
+        </div>
+      )}
+    </section>
+  )
+}
