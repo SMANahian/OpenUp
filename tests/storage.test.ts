@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { guessSide, hashText } from '../src/doc'
 import { parsePgn } from '../src/pgn/parse'
+import { describeBackup, makeBackup, parseBackup, restoreBackup } from '../src/storage/backup'
 import { memoryKV } from '../src/storage/kv'
 import {
   clearSlot,
@@ -175,5 +176,47 @@ describe('which side a file is for', () => {
     const black = '1. e4 (1. d4 d5) (1. c4 c6) (1. Nf3 d5) 1... c6 2. d4 (2. Nc3 d5) (2. Nf3 d5) (2. c4 d5) 2... d5 *'
     expect(guessSide(parsePgn(black))).toEqual({ color: 'b', how: 'choices' })
     expect(guessSide(parsePgn('1. e4 e5 (1... c5) 2. Nf3 *'))).toBeNull()
+  })
+})
+
+describe('backup', () => {
+  function prefs(items: Record<string, string> = {}) {
+    const map = new Map(Object.entries(items))
+    return {
+      map,
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
+      removeItem: (k: string) => void map.delete(k),
+    }
+  }
+
+  it('takes every file, progress and preference to another browser', async () => {
+    const from = memoryKV()
+    await saveFile(from, 'reduce', 'w', 'white.pgn', PGN)
+    await saveReduceState(from, 'w', state(hashText(PGN)))
+    await saveFile(from, 'practice', 'b', 'black.pgn', '1. e4 c6 *')
+    await saveProgress(from, 'b', { k: { stage: 3, due: 9, right: 3, wrong: 1, last: 2 } }, { savedAt: 2, lines: [[9, 0]] })
+    const backup = await makeBackup(from, prefs({ 'openup.prefs.v1': '{"order":"line"}', unrelated: 'x' }), new Date(0))
+    const text = JSON.stringify(backup)
+
+    const to = memoryKV()
+    await saveFile(to, 'reduce', 'b', 'old.pgn', '1. d4 *') // replaced, not merged
+    const p = prefs()
+    const parsed = parseBackup(text)
+    expect(describeBackup(parsed)).toEqual(['Reduce, White: white.pgn', 'Practice, Black: black.pgn'])
+    await restoreBackup(to, p, parsed)
+
+    expect(await readText(to, 'reduce', 'w')).toBe(PGN)
+    expect((await readReduceState(to, 'w'))?.disabled).toEqual([4])
+    expect((await readProgress(to, 'b')).k.stage).toBe(3)
+    expect(await readMeta(to, 'reduce', 'b')).toBeNull()
+    expect(p.map.get('openup.prefs.v1')).toBe('{"order":"line"}')
+    expect(p.map.has('unrelated')).toBe(false)
+  })
+
+  it('refuses files that are not backups', () => {
+    expect(() => parseBackup('not json')).toThrow(/not an OpenUp backup/)
+    expect(() => parseBackup('{"app":"Other"}')).toThrow(/not an OpenUp backup/)
+    expect(() => parseBackup('{"app":"OpenUp","kind":"backup","version":99,"data":{}}')).toThrow(/newer version/)
   })
 })

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { exportPgn, reducedFileName, type ExportOptions } from '../export'
 import { chapterSurvival, type Repertoire } from '../repertoire'
+import { downloadText } from './download'
 import { formatSize, plural } from './format'
 
 interface Props {
@@ -32,17 +33,7 @@ export function DownloadDialog({ rep, fileName, title, onPractice, onClose }: Pr
   const bytes = useMemo(() => new Blob([result.text]).size, [result])
   const outName = reducedFileName(fileName)
 
-  const download = () => {
-    const blob = new Blob([result.text], { type: 'application/x-chess-pgn;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = outName
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 2000)
-  }
+  const download = () => downloadText(outName, result.text, 'application/x-chess-pgn;charset=utf-8')
 
   const copy = async () => {
     try {

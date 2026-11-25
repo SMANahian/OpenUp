@@ -1819,3 +1819,21 @@ kbd {
     display: none;
   }
 }
+
+/* ---- backup --------------------------------------------------------------------------- */
+
+.footer .link {
+  color: var(--muted);
+  font-weight: 550;
+}
+.footer .error {
+  margin: 0;
+}
+.ask-list {
+  margin: 0.5rem 0;
+  padding-left: 1.2rem;
+  color: var(--text);
+}
+.ask-body p + p {
+  margin-top: 0.5rem;
+}

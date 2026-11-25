@@ -3,6 +3,7 @@ import type { LoadedDoc } from '../doc'
 import type { Color } from '../pgn/types'
 import { navigate } from '../router'
 import { SIDES } from '../storage/slots'
+import { BackupLinks } from '../ui/BackupLinks'
 import { AppHeader, Footer } from '../ui/Chrome'
 import { sideName } from '../ui/format'
 import { ReviewScreen, type ReviewPosition } from '../ui/ReviewScreen'
@@ -64,7 +65,9 @@ function ReduceHome() {
           Both files and your progress are remembered in this browser, each side separately, until you remove them.
         </p>
       </main>
-      <Footer />
+      <Footer>
+        <BackupLinks />
+      </Footer>
     </div>
   )
 }

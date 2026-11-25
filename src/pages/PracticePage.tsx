@@ -3,6 +3,7 @@ import type { Color } from '../pgn/types'
 import { PracticeScreen } from '../practice/PracticeScreen'
 import { navigate } from '../router'
 import { SIDES } from '../storage/slots'
+import { BackupLinks } from '../ui/BackupLinks'
 import { AppHeader, Footer } from '../ui/Chrome'
 import { sideName } from '../ui/format'
 import { SlotCard } from '../ui/SlotCard'
@@ -79,7 +80,9 @@ function PracticeHome() {
           Your practice files and progress are remembered in this browser, White and Black separately.
         </p>
       </main>
-      <Footer />
+      <Footer>
+        <BackupLinks />
+      </Footer>
     </div>
   )
 }
