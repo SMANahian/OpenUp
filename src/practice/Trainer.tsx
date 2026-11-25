@@ -7,6 +7,7 @@ import type { Color } from '../pgn/types'
 import { moveComments, uciOf, type RNode } from '../repertoire'
 import type { PracticeSettings } from '../storage/slots'
 import { Board, type BoardAnim, type BoardArrow, type SquareMark } from '../ui/Board'
+import { Footer } from '../ui/Chrome'
 import { lineText, moveText, plural, sideName, timeAgo } from '../ui/format'
 import { Logo } from '../ui/Logo'
 import { positionBefore, type PracticeLine } from './lines'
@@ -380,6 +381,7 @@ export function Trainer({ color, doc, lines, progress, settings, first, onAnswer
           </div>
         </section>
       </main>
+      <Footer />
     </div>
   )
 }
