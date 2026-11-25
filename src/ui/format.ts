@@ -34,6 +34,7 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`
 }
 
+/** "3 hours ago", or "in 3 hours" for a time still to come. */
 export function timeAgo(ms: number): string {
   const s = Math.round((ms - Date.now()) / 1000)
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
@@ -42,4 +43,11 @@ export function timeAgo(ms: number): string {
   if (abs < 3600) return rtf.format(Math.round(s / 60), 'minute')
   if (abs < 86400) return rtf.format(Math.round(s / 3600), 'hour')
   return rtf.format(Math.round(s / 86400), 'day')
+}
+
+/** Size of a text (as UTF-8 for plain ASCII PGN). */
+export function formatSize(chars: number): string {
+  if (chars < 1024) return `${chars} B`
+  if (chars < 1024 * 1024) return `${(chars / 1024).toFixed(1)} KB`
+  return `${(chars / 1024 / 1024).toFixed(1)} MB`
 }

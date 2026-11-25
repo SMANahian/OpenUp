@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest'
+import { guessSide, hashText } from '../src/doc'
+import { parsePgn } from '../src/pgn/parse'
+import { memoryKV } from '../src/storage/kv'
+import {
+  clearSlot,
+  LEGACY_STATE_KEY,
+  LEGACY_TEXT_KEY,
+  migrateLegacy,
+  readMeta,
+  readProgress,
+  readReduceState,
+  readSettings,
+  readSlotInfo,
+  readText,
+  saveFile,
+  saveProgress,
+  saveReduceState,
+  saveSettings,
+  type ReduceState,
+} from '../src/storage/slots'
+
+const PGN = '1. e4 e5 (1... c5 2. Nf3) 2. Nf3 *'
+
+function fakeLocalStorage(items: Record<string, string>) {
+  const map = new Map(Object.entries(items))
+  return {
+    map,
+    getItem: (k: string) => map.get(k) ?? null,
+    removeItem: (k: string) => void map.delete(k),
+  }
+}
+
+function state(hash: string, extra: Partial<ReduceState> = {}): ReduceState {
+  return {
+    format: 2,
+    hash,
+    nodeCount: 6,
+    filter: 'all',
+    order: 'depth',
+    currentId: 1,
+    atEnd: false,
+    disabled: [4],
+    reviewed: [0, 1],
+    savedAt: 1000,
+    summary: { reviewed: 2, branches: 2, lines: 1, originalLines: 2 },
+    ...extra,
+  }
+}
+
+describe('slots', () => {
+  it('keeps White and Black files apart, for each tool', async () => {
+    const kv = memoryKV()
+    await saveFile(kv, 'reduce', 'w', 'white.pgn', PGN)
+    await saveFile(kv, 'reduce', 'b', 'black.pgn', '1. d4 Nf6 *')
+    await saveFile(kv, 'practice', 'w', 'white-practice.pgn', '1. e4 *')
+    expect((await readMeta(kv, 'reduce', 'w'))?.fileName).toBe('white.pgn')
+    expect(await readText(kv, 'reduce', 'b')).toBe('1. d4 Nf6 *')
+    expect((await readMeta(kv, 'practice', 'w'))?.fileName).toBe('white-practice.pgn')
+    expect(await readMeta(kv, 'practice', 'b')).toBeNull()
+  })
+
+  it('clears one slot and leaves the others', async () => {
+    const kv = memoryKV()
+    await saveFile(kv, 'reduce', 'w', 'white.pgn', PGN)
+    await saveReduceState(kv, 'w', state(hashText(PGN)))
+    await saveFile(kv, 'reduce', 'b', 'black.pgn', PGN)
+    await clearSlot(kv, 'reduce', 'w')
+    expect(await readMeta(kv, 'reduce', 'w')).toBeNull()
+    expect(await readText(kv, 'reduce', 'w')).toBeNull()
+    expect(await readReduceState(kv, 'w')).toBeNull()
+    expect((await readMeta(kv, 'reduce', 'b'))?.fileName).toBe('black.pgn')
+  })
+
+  it('starts a review over for a new file, but not for the same file again', async () => {
+    const kv = memoryKV()
+    await saveFile(kv, 'reduce', 'w', 'a.pgn', PGN)
+    await saveReduceState(kv, 'w', state(hashText(PGN)))
+    await saveFile(kv, 'reduce', 'w', 'a-again.pgn', PGN)
+    expect(await readReduceState(kv, 'w')).not.toBeNull()
+    await saveFile(kv, 'reduce', 'w', 'b.pgn', '1. c4 *')
+    expect(await readReduceState(kv, 'w')).toBeNull()
+  })
+
+  it('keeps practice progress for a new file, and forgets its chapter choice', async () => {
+    const kv = memoryKV()
+    await saveFile(kv, 'practice', 'b', 'a.pgn', PGN)
+    await saveSettings(kv, 'b', { maxMove: 8, chapters: [1], showNew: false })
+    await saveProgress(kv, 'b', { k: { stage: 2, due: 5, right: 2, wrong: 0, last: 1 } }, { savedAt: 1, lines: [[5, 0]] })
+    await saveFile(kv, 'practice', 'b', 'b.pgn', '1. c4 *')
+    expect(await readSettings(kv, 'b')).toEqual({ maxMove: 8, chapters: null, showNew: false })
+    expect(Object.keys(await readProgress(kv, 'b'))).toEqual(['k'])
+    expect((await readSlotInfo(kv, 'practice', 'b'))?.practice).toBeNull()
+  })
+
+  it('only reports a review summary that belongs to the stored file', async () => {
+    const kv = memoryKV()
+    await saveFile(kv, 'reduce', 'w', 'a.pgn', PGN)
+    await saveReduceState(kv, 'w', state('stale'))
+    expect((await readSlotInfo(kv, 'reduce', 'w'))?.review).toBeNull()
+    await saveReduceState(kv, 'w', state(hashText(PGN)))
+    expect((await readSlotInfo(kv, 'reduce', 'w'))?.review?.reviewed).toBe(2)
+  })
+})
+
+describe('moving data from older versions', () => {
+  const legacy = (color: 'w' | 'b', text = PGN) =>
+    fakeLocalStorage({
+      [LEGACY_TEXT_KEY]: text,
+      [LEGACY_STATE_KEY]: JSON.stringify({ ...state(hashText(text)), fileName: 'slav.pgn', color }),
+    })
+
+  it('moves the saved review into the slot of its side, then removes the old copy', async () => {
+    const kv = memoryKV()
+    const ls = legacy('w')
+    expect(await migrateLegacy(kv, ls)).toBe('w')
+    expect(await readText(kv, 'reduce', 'w')).toBe(PGN)
+    expect((await readMeta(kv, 'reduce', 'w'))?.fileName).toBe('slav.pgn')
+    const s = await readReduceState(kv, 'w')
+    expect(s).toMatchObject({ disabled: [4], reviewed: [0, 1], currentId: 1, order: 'depth', format: 2 })
+    expect(s).not.toHaveProperty('color')
+    expect(ls.map.size).toBe(0)
+    expect(await readMeta(kv, 'reduce', 'b')).toBeNull()
+  })
+
+  it('uses the Black slot for a Black review', async () => {
+    const kv = memoryKV()
+    expect(await migrateLegacy(kv, legacy('b'))).toBe('b')
+    expect(await readMeta(kv, 'reduce', 'w')).toBeNull()
+    expect((await readMeta(kv, 'reduce', 'b'))?.fileName).toBe('slav.pgn')
+  })
+
+  it('leaves the old data alone when it does not belong together or the slot holds another file', async () => {
+    const kv = memoryKV()
+    const mismatched = fakeLocalStorage({
+      [LEGACY_TEXT_KEY]: PGN,
+      [LEGACY_STATE_KEY]: JSON.stringify({ ...state('other'), fileName: 'x.pgn', color: 'w' }),
+    })
+    expect(await migrateLegacy(kv, mismatched)).toBeNull()
+    expect(mismatched.map.size).toBe(2)
+
+    await saveFile(kv, 'reduce', 'w', 'mine.pgn', '1. c4 *')
+    const ls = legacy('w')
+    expect(await migrateLegacy(kv, ls)).toBeNull()
+    expect(ls.map.size).toBe(2)
+    expect((await readMeta(kv, 'reduce', 'w'))?.fileName).toBe('mine.pgn')
+
+    const broken = fakeLocalStorage({ [LEGACY_TEXT_KEY]: PGN, [LEGACY_STATE_KEY]: '{not json' })
+    expect(await migrateLegacy(kv, broken)).toBeNull()
+    expect(broken.map.size).toBe(2)
+  })
+
+  it('finishes an earlier move that stopped before removing the old copy', async () => {
+    const kv = memoryKV()
+    await saveFile(kv, 'reduce', 'w', 'slav.pgn', PGN)
+    await saveReduceState(kv, 'w', state(hashText(PGN), { reviewed: [0, 1, 2] }))
+    const ls = legacy('w')
+    expect(await migrateLegacy(kv, ls)).toBe('w')
+    expect((await readReduceState(kv, 'w'))?.reviewed).toEqual([0, 1, 2]) // the newer review is kept
+    expect(ls.map.size).toBe(0)
+  })
+
+  it('does nothing when there is nothing to move', async () => {
+    expect(await migrateLegacy(memoryKV(), fakeLocalStorage({}))).toBeNull()
+    expect(await migrateLegacy(memoryKV(), null)).toBeNull()
+  })
+})
+
+describe('which side a file is for', () => {
+  it('reads the Orientation tag', () => {
+    expect(guessSide(parsePgn('[Orientation "black"]\n\n1. e4 c6 *'))).toEqual({ color: 'b', how: 'tag' })
+  })
+
+  it('goes by which side has the choices when it is clear', () => {
+    const black = '1. e4 (1. d4 d5) (1. c4 c6) (1. Nf3 d5) 1... c6 2. d4 (2. Nc3 d5) (2. Nf3 d5) (2. c4 d5) 2... d5 *'
+    expect(guessSide(parsePgn(black))).toEqual({ color: 'b', how: 'choices' })
+    expect(guessSide(parsePgn('1. e4 e5 (1... c5) 2. Nf3 *'))).toBeNull()
+  })
+})

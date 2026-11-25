@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from 'react'
+import type { LoadedDoc } from '../doc'
 import { analysis, engineChoice, targetOf, useAnalysis } from '../engine/analysis'
 import type { Color } from '../pgn/types'
+import { loadPrefs, savePrefs } from '../prefs'
 import {
   arrival,
   chapterSurvival,
@@ -17,16 +19,16 @@ import {
   type RNode,
   type SideFilter,
 } from '../repertoire'
-import { loadPrefs, savePrefs, saveSessionState, saveSessionText } from '../session'
+import { saveReduceState, store, type ReduceState } from '../storage/slots'
 import { Board, type BoardArrow } from './Board'
 import { BranchPanel } from './BranchPanel'
+import { Footer } from './Chrome'
 import { DonePanel } from './DonePanel'
 import { DownloadDialog } from './DownloadDialog'
 import { moveText, plural, sideName } from './format'
 import { Logo } from './Logo'
 import { Outline } from './Outline'
-import type { LoadedDoc } from './StartScreen'
-import { Footer } from './StartScreen'
+import { Warnings } from './Warnings'
 
 export interface ReviewPosition {
   /** Id of the position (branch point) on screen. */
@@ -38,10 +40,10 @@ export interface ReviewPosition {
 
 interface Props {
   doc: LoadedDoc
+  /** The side of the slot: the board is shown from it, and "your moves" are its moves. */
   color: Color
   initial: ReviewPosition | null
-  onColor(c: Color): void
-  onNewFile(): void
+  onBack(): void
 }
 
 interface UndoEntry {
@@ -68,7 +70,7 @@ function startId(rep: Repertoire, initial: ReviewPosition | null, color: Color, 
   return visibleBranches(rep, initial?.filter ?? 'all', color, order)[0]?.id ?? null
 }
 
-export function ReviewScreen({ doc, color, initial, onColor, onNewFile }: Props) {
+export function ReviewScreen({ doc, color, initial, onBack }: Props) {
   const rep = doc.rep
   const [version, bump] = useReducer((v: number) => v + 1, 0)
   const [filter, setFilter] = useState<SideFilter>(initial?.filter ?? 'all')
@@ -118,36 +120,49 @@ export function ReviewScreen({ doc, color, initial, onColor, onNewFile }: Props)
     }
   }, [current, atEnd])
 
-  // Autosave: the text once, the review state after every change.
+  // Autosave the review after every change (the file itself was saved when it was added).
+  // A change not written yet is written when the page is hidden or left.
+  const pending = useRef<ReduceState | null>(null)
+  const flush = useEffectEvent(() => {
+    const s = pending.current
+    if (!s) return
+    pending.current = null
+    saveReduceState(store(), color, s).then(
+      () => setAutosave(true),
+      () => setAutosave(false),
+    )
+  })
   useEffect(() => {
-    setAutosave(saveSessionText(doc.text, doc.hash))
-  }, [doc])
-  useEffect(() => {
-    const t = setTimeout(() => {
-      const all = visibleBranches(rep, 'all', color)
-      saveSessionState({
-        format: 2,
-        fileName: doc.fileName,
-        hash: doc.hash,
-        nodeCount: rep.nodes.length,
-        color,
-        filter,
-        order,
-        currentId,
-        atEnd,
-        disabled: rep.nodes.filter((n) => !n.enabled).map((n) => n.id),
-        reviewed: rep.positions.filter((p) => p.reviewed).map((p) => p.id),
-        savedAt: Date.now(),
-        summary: {
-          reviewed: all.filter((b) => b.reviewed).length,
-          branches: all.length,
-          lines: totals(rep).lines,
-          originalLines: rep.original.lines,
-        },
-      })
-    }, 300)
+    const all = visibleBranches(rep, 'all', color)
+    pending.current = {
+      format: 2,
+      hash: doc.hash,
+      nodeCount: rep.nodes.length,
+      filter,
+      order,
+      currentId,
+      atEnd,
+      disabled: rep.nodes.filter((n) => !n.enabled).map((n) => n.id),
+      reviewed: rep.positions.filter((p) => p.reviewed).map((p) => p.id),
+      savedAt: Date.now(),
+      summary: {
+        reviewed: all.filter((b) => b.reviewed).length,
+        branches: all.length,
+        lines: totals(rep).lines,
+        originalLines: rep.original.lines,
+      },
+    }
+    const t = setTimeout(() => flush(), 300)
     return () => clearTimeout(t)
   }, [doc, rep, version, color, filter, order, currentId, atEnd])
+  useEffect(() => {
+    const onHide = () => document.visibilityState === 'hidden' && flush()
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      flush()
+    }
+  }, [])
 
   // ---- navigation -------------------------------------------------------------------
 
@@ -199,11 +214,6 @@ export function ReviewScreen({ doc, color, initial, onColor, onNewFile }: Props)
   const changeFilter = (f: SideFilter) => {
     setFilter(f)
     refocus(visibleBranches(rep, f, color, order))
-  }
-
-  const changeColor = (c: Color) => {
-    onColor(c)
-    if (filter !== 'all') refocus(visibleBranches(rep, filter, c, order))
   }
 
   const changeOrder = (o: Order) => {
@@ -318,26 +328,19 @@ export function ReviewScreen({ doc, color, initial, onColor, onNewFile }: Props)
   return (
     <div className="review">
       <header className="topbar">
-        <button className="brand small" onClick={onNewFile} title="Back to the start page">
+        <button className="brand small" onClick={onBack} title="Back to your repertoires">
           <Logo size={24} />
           <span>OpenUp</span>
         </button>
         <span className="file-chip" title={doc.fileName}>
           {doc.fileName}
         </span>
-        <button
-          className="side-chip"
-          onClick={() => changeColor(color === 'w' ? 'b' : 'w')}
-          title="Switch the side you play"
-        >
+        <span className="side-chip" title={`Your ${sideName(color)} repertoire: the board is shown from ${sideName(color)}'s side`}>
           <svg viewBox="0 0 40 40" width="18" height="18" aria-hidden="true">
             <use href={`#op-${color}k`} />
           </svg>
-          Playing {sideName(color)}
-          <span className="swap" aria-hidden="true">
-            ⇄
-          </span>
-        </button>
+          {sideName(color)}
+        </span>
         <div className="stats" aria-label="What is left">
           <Stat now={stats.lines} was={rep.original.lines} label="lines" />
           <Stat now={stats.moves} was={rep.original.moves} label="moves" />
@@ -381,9 +384,8 @@ export function ReviewScreen({ doc, color, initial, onColor, onNewFile }: Props)
             />
           </div>
           <PathBar rep={rep} route={route} preview={preview} onPreview={setPreview} onJump={go} />
-          {!autosave && (
-            <p className="note">This file is too large for the browser's storage, so your progress is not autosaved.</p>
-          )}
+          {!autosave && <p className="warn">Your progress could not be saved in this browser (is its storage full?).</p>}
+          <Warnings warnings={doc.warnings} />
         </section>
 
         <section className="panel-col">
@@ -516,9 +518,21 @@ export function ReviewScreen({ doc, color, initial, onColor, onNewFile }: Props)
         </section>
       </main>
       <Footer />
-      {downloadOpen && <DownloadDialog rep={rep} fileName={doc.fileName} onClose={() => setDownloadOpen(false)} />}
+      {downloadOpen && (
+        <DownloadDialog
+          rep={rep}
+          fileName={doc.fileName}
+          title={exportTitle(doc.fileName)}
+          onClose={() => setDownloadOpen(false)}
+        />
+      )}
     </div>
   )
+}
+
+/** Event name of the merged game in the download. */
+function exportTitle(fileName: string): string {
+  return `${fileName.replace(/\.pgn$/i, '')} (reduced)`
 }
 
 function Stat({ now, was, label }: { now: number; was: number; label: string }) {

@@ -1,23 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { exportPgn, reducedFileName, type ExportOptions } from '../export'
 import { chapterSurvival, type Repertoire } from '../repertoire'
-import { plural } from './format'
+import { formatSize, plural } from './format'
 
 interface Props {
   rep: Repertoire
   fileName: string
+  /** Event name of the game when chapters are merged. */
+  title: string
   onClose(): void
 }
 
 const PREVIEW_CHARS = 12000
 
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  return `${(n / 1024 / 1024).toFixed(1)} MB`
-}
-
-export function DownloadDialog({ rep, fileName, onClose }: Props) {
+export function DownloadDialog({ rep, fileName, title, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const [mode, setMode] = useState<ExportOptions['mode']>('chapters')
   const [comments, setComments] = useState(true)
@@ -29,7 +25,6 @@ export function DownloadDialog({ rep, fileName, onClose }: Props) {
     if (d && !d.open) d.showModal()
   }, [])
 
-  const title = `${fileName.replace(/\.pgn$/i, '')} (reduced)`
   const result = useMemo(() => exportPgn(rep, { mode, comments, nags }, title), [rep, mode, comments, nags, title])
   const keptChapters = useMemo(() => chapterSurvival(rep).filter(Boolean).length, [rep])
   const bytes = useMemo(() => new Blob([result.text]).size, [result])
@@ -81,7 +76,7 @@ export function DownloadDialog({ rep, fileName, onClose }: Props) {
         </header>
 
         <p className="dl-summary">
-          {plural(result.lines, 'line')} in {plural(result.games, 'game')} · {formatBytes(bytes)}
+          {plural(result.lines, 'line')} in {plural(result.games, 'game')} · {formatSize(bytes)}
         </p>
 
         <div className="dl-options">

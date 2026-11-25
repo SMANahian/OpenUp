@@ -32,7 +32,7 @@ export interface Game {
 export interface ParseWarning {
   message: string
   line?: number
-  /** 0-based index of the game the warning belongs to, if known. */
+  /** Number of the game in the file (1-based, skipped games included), if known. */
   game?: number
 }
 
